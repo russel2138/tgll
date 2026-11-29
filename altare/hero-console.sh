@@ -3,8 +3,8 @@
 set -u
 ROOT=/opt/nroemu
 JAR=/opt/nroemu/emulators/HERO-Emulator-V2.jar
-PORT=25627
-HOST=sg-sgp03.altare.global
+PORT=25157
+HOST=se-sto11.tryaltare.ai
 PASS=/root/.vnc/passwd
 PASS_TXT=/root/vnc-password.txt
 LOG=/opt/nroemu/hero.log
@@ -71,8 +71,11 @@ start() {
     sleep 1
   fi
   OLD="$(vnc_pid)"
-  if [ -n "$OLD" ] && ! tr '\0' ' ' < "/proc/$OLD/cmdline" | grep -Eq -- '-rfbport[[:space:]]+25627([[:space:]]|$)'; then
+  if [ -n "$OLD" ] && ! tr '\0' ' ' < "/proc/$OLD/cmdline" | grep -Eq -- "-rfbport[[:space:]]+${PORT}([[:space:]]|$)"; then
+    PID="$(hero_pid)"
+    if [ -n "$PID" ]; then kill "$PID" 2>/dev/null || true; fi
     tigervncserver -kill :1 >/dev/null 2>&1 || return 1
+    sleep 1
   fi
   if [ -z "$(vnc_pid)" ]; then
     tigervncserver :1 -geometry 1280x800 -depth 24 -rfbport "$PORT" \
