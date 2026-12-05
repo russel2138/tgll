@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # HERO Emulator V2 on Nodaroo Debian 13 (Docker VPS).
-# VNC is loopback-only; connect through SSH local forwarding.
+# Private VNC by default; optionally use an allocated extra port with TLS.
 set -Eeuo pipefail
 umask 077
 
@@ -13,6 +13,13 @@ DISPLAY=:1
 XAUTHORITY=$ROOT/.Xauthority
 export DISPLAY XAUTHORITY
 PORT=5901
+MODE=local
+CONFIG=$ROOT/vnc-port.conf
+if [[ -f "$CONFIG" ]]; then
+  read -r MODE PORT < "$CONFIG"
+fi
+[[ "$MODE" == local || "$MODE" == public ]] || { echo "Invalid VNC mode" >&2; exit 1; }
+[[ "$PORT" =~ ^[1-9][0-9]{0,4}$ ]] && (( PORT >= 1024 && PORT <= 65535 )) || { echo "Invalid VNC port" >&2; exit 1; }
 PASS=$ROOT/vnc.passwd
 PASS_TXT=$ROOT/vnc-password.txt
 
@@ -50,7 +57,8 @@ install_runtime() {
     install -m 755 "$0" "$BIN"
   fi
   echo "Installed. Upload HERO-Emulator-V2.jar to $JAR (or /root/ then run hero install again)."
-  echo "Run: hero start"
+  ln -sf "$BIN" /usr/local/bin/console
+  echo "Run: console"
 }
 
 # Check both PID and the expected executable/argument to avoid killing reused PIDs.
@@ -102,7 +110,11 @@ maximize() {
 }
 
 start() {
-  local i ready=0 passwd_cmd
+  local i ready=0 passwd_cmd localhost=yes security=VncAuth
+  if [[ "$MODE" == public ]]; then
+    localhost=no
+    security=TLSVnc
+  fi
   [[ -x "$JAVA" ]] || die "Run hero install first."
   if [[ ! -s "$JAR" && -s /root/HERO-Emulator-V2.jar ]]; then
     install -m 600 /root/HERO-Emulator-V2.jar "$JAR"
@@ -119,7 +131,7 @@ start() {
     xauth -f "$XAUTHORITY" add :1 . "$(mcookie)"
     # Direct X server: no desktop, systemd, clipboard dialog or tmux.
     nohup setsid /usr/bin/Xtigervnc :1 -geometry 1280x800 -depth 24 \
-      -rfbport "$PORT" -localhost yes -SecurityTypes VncAuth \
+      -rfbport "$PORT" -localhost "$localhost" -SecurityTypes "$security" \
       -PasswordFile "$PASS" -auth "$XAUTHORITY" -nolisten tcp \
       </dev/null >> "$ROOT/vnc.log" 2>&1 9>&- &
     echo "$!" > "$ROOT/vnc.pid"
@@ -147,7 +159,7 @@ start() {
   fi
   maximize || echo "Window not found yet; retry with hero maximize."
   status
-  echo "VNC: 127.0.0.1::5901 through SSH tunnel; password: hero pass"
+  show_vnc
 }
 
 status() {
@@ -168,12 +180,66 @@ update() {
   echo "Launcher updated; existing processes and JAR unchanged."
 }
 
-cmd=${1:-help}
+show_vnc() {
+  if [[ "$MODE" == public ]]; then
+    echo "VNC: public extra port (TLSVnc); internal port $PORT."
+    echo "Use the hostname and external port shown in Nodaroo."
+  else
+    echo "VNC: 127.0.0.1::$PORT through SSH tunnel."
+  fi
+  echo "Password: pass (inside console)"
+}
+
+configure_port() {
+  local value=${1:-}
+  case "$value" in
+    local) printf 'local 5901\n' > "$CONFIG" ;;
+    *)
+      [[ "$value" =~ ^[1-9][0-9]{0,4}$ ]] && (( value >= 1024 && value <= 65535 )) || die "Usage: port local OR port INTERNAL_PORT (1024-65535)"
+      printf 'public %s\n' "$value" > "$CONFIG"
+      ;;
+  esac
+  echo "Saved VNC configuration. Run restart to apply (or start if stopped)."
+}
+
+console() {
+  local line command arg extra rc
+  echo "HERO console ready. Type help for commands."
+  while true; do
+    printf 'nro> '
+    IFS= read -r line || break
+    read -r command arg extra <<< "$line"
+    case "$command" in
+      '') continue ;;
+      exit|quit) break ;;
+      start|stop|restart|status|logs|pass|maximize|update|vnc|port|help)
+        if [[ -n "$extra" || ( "$command" != port && -n "$arg" ) ]]; then
+          echo "Unexpected argument. Type help."
+          continue
+        fi
+        if [[ -n "$arg" ]]; then
+          "$BIN" "$command" "$arg" || echo "Command failed."
+        elif "$BIN" "$command"; then
+          if [[ "$command" == update ]]; then exec "$BIN" console; fi
+        else
+          echo "Command failed."
+        fi
+        ;;
+      *) echo "Unknown command. Type help." ;;
+    esac
+  done
+}
+
+cmd=${1:-console}
 mkdir -p "$ROOT/emulators"
 if ! command -v flock >/dev/null; then
   [[ "$cmd" == install ]] || die "Run hero install first."
   apt-get update
   DEBIAN_FRONTEND=noninteractive apt-get install -y util-linux
+fi
+if [[ "$cmd" == console ]]; then
+  console
+  exit 0
 fi
 exec 9>"$ROOT/.hero.lock"
 flock 9
@@ -187,6 +253,8 @@ case "$cmd" in
   pass) cat "$PASS_TXT" ;;
   logs) tail -n 60 "$ROOT/hero.log" "$ROOT/vnc.log" 2>/dev/null || true ;;
   update) update ;;
-  help) echo "hero install|start|stop|restart|status|logs|pass|maximize|update" ;;
+  vnc) show_vnc ;;
+  port) if [[ $# == 1 ]]; then show_vnc; else configure_port "$2"; fi ;;
+  help) echo "start stop restart status logs pass maximize update vnc port [local|INTERNAL_PORT] exit" ;;
   *) die "Unknown command: $cmd" ;;
 esac
