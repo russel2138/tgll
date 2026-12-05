@@ -177,6 +177,7 @@ update() {
     chmod 755 "$tmp"
     mv -f "$tmp" "$BIN"
   )
+  ln -sf "$BIN" /usr/local/bin/console
   echo "Launcher updated; existing processes and JAR unchanged."
 }
 
