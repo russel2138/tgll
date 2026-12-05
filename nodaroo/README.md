@@ -1,6 +1,8 @@
 # Nodaroo Docker VPS (Debian 13)
 
-Run as root over SSH:
+HERO Emulator + TigerVNC server, accessible from macOS through the existing SSH port. No extra port, dedicated IP, desktop environment, tmux, or systemd is required.
+
+## Install on Nodaroo (root SSH)
 
 ```bash
 apt-get update && apt-get install -y ca-certificates curl
@@ -8,24 +10,22 @@ curl -fL https://raw.githubusercontent.com/russel2138/tgll/main/nodaroo/hero.sh 
 bash -n /tmp/hero.sh && bash /tmp/hero.sh install
 ```
 
-Upload your trusted HERO-Emulator-V2.jar from your local computer (replace HOST and SSH_PORT):
+Upload your trusted HERO-Emulator-V2.jar from your Mac (replace HOST and SSH_PORT):
 
 ```bash
 scp -P SSH_PORT HERO-Emulator-V2.jar root@HOST:/opt/nroemu/emulators/
 ```
 
-Run `console` inside the VPS. At the nro> prompt enter commands without a prefix: `start`, `stop`, `restart`, `status`, `logs`, `pass`, `maximize`, `update`, `vnc`, `port`, `help`, `exit`. Updating the console does not replace the JAR or restart the running game. Existing installations can use `hero update` once to install the new console command.
+On the VPS, run `console`, then `start` and `pass` at the nro> prompt. Commands: `start`, `stop`, `restart`, `status`, `logs`, `pass`, `maximize`, `update`, `vnc`, `help`, `exit`. Existing installations can use `update` inside the console. Run `restart` once if migrating from the old extra-port configuration (this interrupts the game). The JAR and password are preserved.
 
-## Direct VNC with allocated extra port
+## Connect from MacBook
 
-Check the Nodaroo dashboard for the extra TCP allocation (not the SSH port). In the console run `port INTERNAL_PORT` with the actual internal target port, then `restart` (or `start` if stopped). The setting persists in /opt/nroemu/vnc-port.conf. Use the dashboard public hostname and external port in a TLSVnc-compatible viewer, such as TigerVNC, with the password shown by `pass`. TLSVnc encrypts traffic but does not authenticate the server certificate; prefer SSH forwarding on untrusted networks. RealVNC compatibility is not guaranteed. Do not expose unencrypted VNC on the internet.
-
-## SSH tunnel fallback (default)
-
-Use `port local` and `restart` to return to loopback port 5901. Open a local terminal:
+Install TigerVNC Viewer from https://tigervnc.org/ if needed. In a separate Mac terminal (not inside the VPS):
 
 ```bash
-ssh -N -o ExitOnForwardFailure=yes -L 5901:127.0.0.1:5901 -p SSH_PORT root@HOST
+ssh -fN -o ExitOnForwardFailure=yes -L 127.0.0.1:5901:127.0.0.1:5901 -p SSH_PORT root@HOST
 ```
 
-Connect the viewer to localhost port 5901. SSH forwarding must be enabled by the provider. Closing the tunnel or console should not stop detached processes, but container restarts require starting the app again. No automatic boot or uptime guarantee. Run only trusted JARs (launcher runs as container root). No Altare files changed.
+Use the hostname and SSH port from Nodaroo, not port 5901 as the SSH port. Open TigerVNC Viewer, enter `127.0.0.1::5901`, and use the password from `pass`. VNC listens only on the VPS loopback and the SSH tunnel encrypts the connection. The provider must permit SSH local forwarding; if forwarding is refused, contact Nodaroo support. If local port 5901 is occupied, use local port 15901 in the forwarding command and Viewer while keeping the remote port 5901 unchanged.
+
+Closing Viewer or the console should not stop the detached processes, but VPS restarts require `start` again. No automatic boot or uptime guarantee. Run only trusted JARs (launcher runs as container root). No Altare files changed.
