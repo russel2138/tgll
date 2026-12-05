@@ -170,6 +170,11 @@ update() {
 
 cmd=${1:-help}
 mkdir -p "$ROOT/emulators"
+if ! command -v flock >/dev/null; then
+  [[ "$cmd" == install ]] || die "Run hero install first."
+  apt-get update
+  DEBIAN_FRONTEND=noninteractive apt-get install -y util-linux
+fi
 exec 9>"$ROOT/.hero.lock"
 flock 9
 case "$cmd" in
