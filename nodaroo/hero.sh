@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # HERO Emulator V2 on Nodaroo Debian 13 (Docker VPS).
-# Private VNC by default; optionally use an allocated extra port with TLS.
+# TigerVNC listens on loopback only; use the existing SSH connection to view it.
 set -Eeuo pipefail
 umask 077
 
@@ -13,13 +13,6 @@ DISPLAY=:1
 XAUTHORITY=$ROOT/.Xauthority
 export DISPLAY XAUTHORITY
 PORT=5901
-MODE=local
-CONFIG=$ROOT/vnc-port.conf
-if [[ -f "$CONFIG" ]]; then
-  read -r MODE PORT < "$CONFIG"
-fi
-[[ "$MODE" == local || "$MODE" == public ]] || { echo "Invalid VNC mode" >&2; exit 1; }
-[[ "$PORT" =~ ^[1-9][0-9]{0,4}$ ]] && (( PORT >= 1024 && PORT <= 65535 )) || { echo "Invalid VNC port" >&2; exit 1; }
 PASS=$ROOT/vnc.passwd
 PASS_TXT=$ROOT/vnc-password.txt
 
@@ -110,16 +103,21 @@ maximize() {
 }
 
 start() {
-  local i ready=0 passwd_cmd localhost=yes security=VncAuth
-  if [[ "$MODE" == public ]]; then
-    localhost=no
-    security=TLSVnc
-  fi
+  local i ready=0 passwd_cmd old_pid old_args
   [[ -x "$JAVA" ]] || die "Run hero install first."
   if [[ ! -s "$JAR" && -s /root/HERO-Emulator-V2.jar ]]; then
     install -m 600 /root/HERO-Emulator-V2.jar "$JAR"
   fi
   [[ -s "$JAR" ]] || die "Upload your HERO JAR to $JAR first."
+  # Migrate a running VNC from the old extra-port configuration, if any.
+  if old_pid=$(pid_for vnc); then
+    old_args=$(tr '\0' ' ' < "/proc/$old_pid/cmdline")
+    if [[ "$old_args" != *" -rfbport 5901 "* || "$old_args" != *" -localhost yes "* ]]; then
+      echo "Replacing old VNC session with private SSH-only listener."
+      stop_one hero
+      stop_one vnc
+    fi
+  fi
   if ! pid_for vnc >/dev/null; then
     stop_one hero
     if [[ ! -s "$PASS_TXT" ]]; then
@@ -131,7 +129,7 @@ start() {
     xauth -f "$XAUTHORITY" add :1 . "$(mcookie)"
     # Direct X server: no desktop, systemd, clipboard dialog or tmux.
     nohup setsid /usr/bin/Xtigervnc :1 -geometry 1280x800 -depth 24 \
-      -rfbport "$PORT" -localhost "$localhost" -SecurityTypes "$security" \
+      -rfbport "$PORT" -localhost yes -SecurityTypes VncAuth \
       -PasswordFile "$PASS" -auth "$XAUTHORITY" -nolisten tcp \
       </dev/null >> "$ROOT/vnc.log" 2>&1 9>&- &
     echo "$!" > "$ROOT/vnc.pid"
@@ -157,7 +155,7 @@ start() {
     tail -n 30 "$ROOT/hero.log" >&2 || true
     die "HERO failed to start."
   fi
-  maximize || echo "Window not found yet; retry with hero maximize."
+  maximize || echo "Window not found yet; retry with maximize in console."
   status
   show_vnc
 }
@@ -182,29 +180,13 @@ update() {
 }
 
 show_vnc() {
-  if [[ "$MODE" == public ]]; then
-    echo "VNC: public extra port (TLSVnc); internal port $PORT."
-    echo "Use the hostname and external port shown in Nodaroo."
-  else
-    echo "VNC: 127.0.0.1::$PORT through SSH tunnel."
-  fi
+  echo "TigerVNC Viewer: 127.0.0.1::5901 (on your Mac, after opening SSH tunnel)"
   echo "Password: pass (inside console)"
-}
-
-configure_port() {
-  local value=${1:-}
-  case "$value" in
-    local) printf 'local 5901\n' > "$CONFIG" ;;
-    *)
-      [[ "$value" =~ ^[1-9][0-9]{0,4}$ ]] && (( value >= 1024 && value <= 65535 )) || die "Usage: port local OR port INTERNAL_PORT (1024-65535)"
-      printf 'public %s\n' "$value" > "$CONFIG"
-      ;;
-  esac
-  echo "Saved VNC configuration. Run restart to apply (or start if stopped)."
+  echo "Use the SSH host and port from Nodaroo; no extra port needed."
 }
 
 console() {
-  local line command arg extra rc
+  local line command arg extra
   echo "HERO console ready. Type help for commands."
   while true; do
     printf 'nro> '
@@ -213,14 +195,12 @@ console() {
     case "$command" in
       '') continue ;;
       exit|quit) break ;;
-      start|stop|restart|status|logs|pass|maximize|update|vnc|port|help)
-        if [[ -n "$extra" || ( "$command" != port && -n "$arg" ) ]]; then
+      start|stop|restart|status|logs|pass|maximize|update|vnc|help)
+        if [[ -n "$arg" || -n "$extra" ]]; then
           echo "Unexpected argument. Type help."
           continue
         fi
-        if [[ -n "$arg" ]]; then
-          "$BIN" "$command" "$arg" || echo "Command failed."
-        elif "$BIN" "$command"; then
+        if "$BIN" "$command"; then
           if [[ "$command" == update ]]; then exec "$BIN" console; fi
         else
           echo "Command failed."
@@ -255,7 +235,6 @@ case "$cmd" in
   logs) tail -n 60 "$ROOT/hero.log" "$ROOT/vnc.log" 2>/dev/null || true ;;
   update) update ;;
   vnc) show_vnc ;;
-  port) if [[ $# == 1 ]]; then show_vnc; else configure_port "$2"; fi ;;
-  help) echo "start stop restart status logs pass maximize update vnc port [local|INTERNAL_PORT] exit" ;;
+  help) echo "start stop restart status logs pass maximize update vnc exit" ;;
   *) die "Unknown command: $cmd" ;;
 esac
